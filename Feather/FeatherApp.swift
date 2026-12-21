@@ -20,6 +20,12 @@ struct FeatherApp: App {
 	let storage = Storage.shared
 	
 	init() {
+		// 默认安装方式改为“半本地化”（完全本地化依赖的 backloop.dev SSL 证书已过期）
+		let serverFlag = "EnSign.semiLocalDefaultApplied"
+		if !UserDefaults.standard.bool(forKey: serverFlag) {
+			UserDefaults.standard.set(1, forKey: "Feather.serverMethod")
+			UserDefaults.standard.set(true, forKey: serverFlag)
+		}
 		// 默认使用简体中文界面（只在首次启动设置一次，之后可在系统设置里修改 App 语言）
 		let flag = "EnSign.defaultLanguageApplied"
 		if !UserDefaults.standard.bool(forKey: flag) {
