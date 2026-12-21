@@ -5,12 +5,15 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -35,3 +38,11 @@ jobs:
           name: Feather-unsigned-ipa-${{ matrix.os }}
           path: packages/Feather.ipa
           retention-days: 14
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: EnSign Feather build ${{ github.run_number }}
+          prerelease: true
+          files: packages/Feather.ipa
