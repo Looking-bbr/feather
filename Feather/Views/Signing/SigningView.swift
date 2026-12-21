@@ -9,6 +9,7 @@ import SwiftUI
 import PhotosUI
 import NimbleViews
 import Zsign
+import NimbleExtensions
 
 // MARK: - View
 struct SigningView: View {
@@ -27,6 +28,7 @@ struct SigningView: View {
 	@State private var _isEditingFileName = false
 	@State private var _exportTIPA = false
 	@State private var _mainDylibCount = 0
+	@State private var _signSession: SignSession?
 	
 	// MARK: Fetch
 	@FetchRequest(
@@ -119,6 +121,30 @@ struct SigningView: View {
 			}
 			.disabled(_isSigning)
 			.animation(.smooth, value: _isSigning)
+		}
+		.fullScreenCover(item: $_signSession) { session in
+			SigningProgressView(
+				session: session,
+				autoInstall: _temporaryOptions.post_installAppAfterSigned,
+				onClose: {
+					let succeeded = session.status == .success
+					_signSession = nil
+					_isSigning = false
+					if succeeded {
+						DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { dismiss() }
+					}
+				},
+				onInstall: {
+					_signSession = nil
+					_isSigning = false
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+						dismiss()
+						DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+							NotificationCenter.default.post(name: Notification.Name("Feather.installApp"), object: nil)
+						}
+					}
+				}
+			)
 		}
 		.onAppear {
 			if _outputFileName.isEmpty { _outputFileName = _defaultFileName() }
@@ -435,42 +461,60 @@ extension SigningView {
 		generator.impactOccurred()
 		_isSigning = true
 		
+		// 输出文件名在签名前保存，打包时使用
+		let bid = _temporaryOptions.appIdentifier ?? app.identifier ?? ""
+		let baseName = _outputFileName.trimmingCharacters(in: .whitespaces).isEmpty ? _defaultFileName() : _outputFileName
+		let fileName = baseName + (_exportTIPA ? ".tipa" : ".ipa")
+		if !bid.isEmpty {
+			UserDefaults.standard.set(fileName, forKey: "EnSign.exportName.\(bid)")
+		}
+		
+		let options = _temporaryOptions
+		let cert = _selectedCert()
+		let session = SignSession(
+			appName: options.appName ?? app.name ?? "App",
+			isBatch: options.batchCloneCount > 1
+		)
+		SignLog.shared.lines.removeAll()
+		SignProgressHelper.writeHeader(app: app, options: options, cert: cert)
+		_signSession = session
+		
+		var signOptions = options
+		// 安装由进度页处理，避免重复弹出
+		signOptions.post_installAppAfterSigned = false
+		
 		FR.signPackageFile(
 			app,
-			using: _temporaryOptions,
+			using: signOptions,
 			icon: appIcon,
-			certificate: _selectedCert()
+			certificate: cert
 		) { error in
 			if let error {
-				let ok = UIAlertAction(title: .localized("Dismiss"), style: .cancel) { _ in
-					dismiss()
+				session.endDate = Date()
+				session.status = .failure(error.localizedDescription)
+				return
+			}
+			
+			if
+				options.post_deleteAppAfterSigned,
+				!app.isSigned
+			{
+				Storage.shared.deleteApp(for: app)
+			}
+			
+			Task { @MainActor in
+				if !session.isBatch, let signed = SignProgressHelper.latestSigned() {
+					session.isPackaging = true
+					session.packageURL = await SignProgressHelper.package(app: signed, fileName: fileName)
+					session.isPackaging = false
 				}
-				
-				UIAlertController.showAlert(
-					title: "Error",
-					message: error.localizedDescription,
-					actions: [ok]
-				)
-			} else {
-				if
-					_temporaryOptions.post_deleteAppAfterSigned,
-					!app.isSigned
-				{
-					Storage.shared.deleteApp(for: app)
-				}
-				
-				let bid = _temporaryOptions.appIdentifier ?? app.identifier ?? ""
-				if !bid.isEmpty {
-					let fileName = _outputFileName.trimmingCharacters(in: .whitespaces).isEmpty ? _defaultFileName() : _outputFileName
-					UserDefaults.standard.set(fileName + (_exportTIPA ? ".tipa" : ".ipa"), forKey: "EnSign.exportName.\(bid)")
-				}
-				
-				if _temporaryOptions.post_installAppAfterSigned {
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-						NotificationCenter.default.post(name: Notification.Name("Feather.installApp"), object: nil)
-					}
-				}
-				dismiss()
+				SignLog.add("")
+				SignLog.add("==================")
+				let resultName = session.isBatch ? String(options.batchCloneCount) + " 个副本" : fileName
+				SignLog.add("签名完成：" + resultName)
+				session.endDate = Date()
+				SignLog.add("总耗时：\(SignLog.duration(session.elapsed))")
+				session.status = .success
 			}
 		}
 	}

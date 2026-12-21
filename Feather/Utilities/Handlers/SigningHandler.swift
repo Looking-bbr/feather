@@ -43,11 +43,13 @@ final class SigningHandler: NSObject {
 		}
 
 		try _fileManager.createDirectoryIfNeeded(at: _uniqueWorkDir)
+		SignLog.add("创建缓存文件夹")
 		
 		let movedAppURL = _uniqueWorkDir.appendingPathComponent(appUrl.lastPathComponent)
 		
 		try _fileManager.copyItem(at: appUrl, to: movedAppURL)
 		_movedAppPath = movedAppURL
+		SignLog.add("拷贝完成：\(appUrl.lastPathComponent)")
 		Logger.misc.info("[\(self._uuid)] Moved Payload to: \(movedAppURL.path)")
 	}
 	
@@ -63,6 +65,7 @@ final class SigningHandler: NSObject {
 		else {
 			throw SigningFileHandlerError.infoPlistNotFound
 		}
+		SignLog.add("读取应用信息")
 		
 		if
 			let identifier = _options.appIdentifier,
@@ -83,7 +86,10 @@ final class SigningHandler: NSObject {
 		
 		if !_options.removeFiles.isEmpty {
 			try await _removeFiles(for: movedAppPath, from: _options.removeFiles)
+			SignLog.add("删除包内文件：\(_options.removeFiles.count) 个")
 		}
+		if !_options.replaceFiles.isEmpty { SignLog.add("替换包内文件：\(_options.replaceFiles.count) 个") }
+		if !_options.addFiles.isEmpty { SignLog.add("添加包内文件：\(_options.addFiles.count) 个") }
 		
 		for (rel, src) in _options.replaceFiles.merging(_options.addFiles, uniquingKeysWith: { a, _ in a }) {
 			let dest = movedAppPath.appendingPathComponent(rel)
@@ -98,11 +104,13 @@ final class SigningHandler: NSObject {
 		try await _removeWatchIfNeeded(for: movedAppPath)
 		
 		if _options.removeExtensions || _options.removePlugins {
+			SignLog.add("移除所有插件 App")
 			for name in ["PlugIns", "Extensions"] {
 				try _fileManager.removeFileIfNeeded(at: movedAppPath.appendingPathComponent(name))
 			}
 		}
 		if _options.removeExtensions || _options.removeWatch {
+			SignLog.add("移除所有手表 App")
 			for name in ["Watch", "com.apple.WatchPlaceholder"] {
 				try _fileManager.removeFileIfNeeded(at: movedAppPath.appendingPathComponent(name))
 			}
@@ -114,6 +122,10 @@ final class SigningHandler: NSObject {
 		
 		if _options.experiment_supportLiquidGlass {
 			try await _locateMachosAndChangeToSDK26(for: movedAppPath)
+		}
+		
+		for file in _options.injectionFiles {
+			SignLog.add("注入：\(file.lastPathComponent)")
 		}
 		
 		if _options.experiment_replaceSubstrateWithEllekit {
@@ -128,6 +140,7 @@ final class SigningHandler: NSObject {
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
 		if _options.jailbreakDependency != .off {
+			SignLog.add("自动修改越狱依赖：\(_options.jailbreakDependency.localizedDescription)")
 			TweakHandler.fixSubstrateDependencies(inBundle: movedAppPath, mode: _options.jailbreakDependency)
 		}
 		
@@ -140,6 +153,18 @@ final class SigningHandler: NSObject {
 			_stripAppGroups(fromEntitlementsFile: userFile)
 		}
 		
+		if
+			let ent = _options.appEntitlementsFile,
+			let data = try? Data(contentsOf: ent),
+			let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
+		{
+			if let groups = dict["keychain-access-groups"] as? [String] {
+				let label = _options.keychainIsolation ? "钥匙串隔离" : "钥匙串组"
+				SignLog.add(label + "：" + groups.joined(separator: ", "))
+			}
+			if _options.removeAppGroups { SignLog.add("移除应用组权限") }
+		}
+		
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
 		try await handler.disinject()
 		
@@ -147,11 +172,15 @@ final class SigningHandler: NSObject {
 			_options.signingOption == .default,
 			appCertificate != nil
 		{
+			SignLog.add("")
+			SignLog.add("开始签名 (Mach-O / CodeDirectory / CMS)")
+			let signStart = Date()
 			try await handler.sign()
+			SignLog.add("签名耗时：\(SignLog.duration(Date().timeIntervalSince(signStart)))")
 //		} else if _options.signingOption == .adhoc {
 //			try await handler.adhocSign()
 		} else if _options.signingOption == .onlyModify {
-			//
+			SignLog.add("仅修改配置，不签名")
 		} else {
 			throw SigningFileHandlerError.missingCertifcate
 		}
@@ -224,6 +253,18 @@ final class SigningHandler: NSObject {
 
 extension SigningHandler {
 	private func _modifyDict(using infoDictionary: NSMutableDictionary, with options: Options, to app: URL) async throws {
+		if options.fileSharing { SignLog.add("开启文件访问") }
+		if options.itunesFileSharing { SignLog.add("开启 iTunes 文件共享") }
+		if options.proMotion { SignLog.add("强制开启高刷") }
+		if options.gameMode { SignLog.add("游戏模式增强") }
+		if options.removeURLScheme { SignLog.add("移除应用跳转") }
+		if options.removeDeviceLimits { SignLog.add("移除设备限制") }
+		if options.minimumAppRequirement != .default { SignLog.add("修改版本限制为：iOS \(options.minimumAppRequirement.rawValue)") }
+		if options.experiment_supportLiquidGlass { SignLog.add("强开液态玻璃") }
+		if options.fileImportFix { SignLog.add("修复文件上传") }
+		if options.fixDarkIcon { SignLog.add("修复深色图标") }
+		if options.fixWhiteIcon { SignLog.add("修复白色图标") }
+		if !options.customPlistEntries.isEmpty { SignLog.add("自定义 Key-Value：\(options.customPlistEntries.count) 项") }
 		if options.fileSharing { infoDictionary.setObject(true, forKey: "UISupportsDocumentBrowser" as NSCopying) }
 		if options.itunesFileSharing { infoDictionary.setObject(true, forKey: "UIFileSharingEnabled" as NSCopying) }
 		if options.proMotion { infoDictionary.setObject(true, forKey: "CADisableMinimumFrameDurationOnPhone" as NSCopying) }
@@ -288,6 +329,7 @@ extension SigningHandler {
 		}
 		
 		try infoDictionary.write(to: app.appendingPathComponent("Info.plist"))
+		SignLog.add("写入 Info.plist")
 	}
 	
 	private func _modifyDict(using infoDictionary: NSMutableDictionary, for image: UIImage, to app: URL) async throws {
