@@ -334,12 +334,6 @@ extension SigningView {
 			Toggle(isOn: $_temporaryOptions.removeDeviceLimits) {
 				_iconLabel("移除设备限制", icon: "ipad.and.iphone")
 			}
-			Toggle(isOn: $_temporaryOptions.fixDarkIcon) {
-				_iconLabel("修复深色图标", icon: "moon")
-			}
-			Toggle(isOn: $_temporaryOptions.fixWhiteIcon) {
-				_iconLabel("修复白色图标", icon: "app.dashed")
-			}
 			HStack {
 				_iconLabel("修复越狱依赖", icon: "wrench.and.screwdriver")
 				Spacer()
