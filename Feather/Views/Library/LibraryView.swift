@@ -28,7 +28,7 @@ struct LibraryView: View {
 	@State private var _editMode: EditMode = .inactive
 	
 	@State private var _searchText = ""
-	@State private var _selectedScope: Scope = .all
+	@State private var _selectedScope: Scope = .imported
 	
 	
 	@Namespace private var _namespace
@@ -70,14 +70,24 @@ struct LibraryView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Library")) {
+		NBNavigationView("资源") {
 			NBListAdaptable {
+				Section {
+					Picker("", selection: $_selectedScope) {
+						Text("未签名").tag(Scope.imported)
+						Text("已签名").tag(Scope.signed)
+					}
+					.pickerStyle(.segmented)
+					.listRowBackground(Color.clear)
+					.listRowInsets(EdgeInsets())
+				}
+				
 				if
 					!_filteredSignedApps.isEmpty,
 					_selectedScope == .all || _selectedScope == .signed
 				{
 					NBSection(
-						.localized("Signed"),
+						"已签名",
 						secondary: _filteredSignedApps.count.description
 					) {
 						ForEach(_filteredSignedApps, id: \.uuid) { app in
@@ -98,7 +108,7 @@ struct LibraryView: View {
 					_selectedScope == .all || _selectedScope == .imported
 				{
 					NBSection(
-						.localized("Imported"),
+						"未签名",
 						secondary: _filteredImportedApps.count.description
 					) {
 						ForEach(_filteredImportedApps, id: \.uuid) { app in
@@ -114,12 +124,7 @@ struct LibraryView: View {
 					}
 				}
 			}
-			.searchable(text: $_searchText, placement: .platform())
-			.compatSearchScopes($_selectedScope) {
-				ForEach(Scope.allCases, id: \.displayName) { scope in
-					Text(scope.displayName).tag(scope)
-				}
-			}
+			.searchable(text: $_searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索软件")
 			.scrollDismissesKeyboard(.interactively)
 			.overlay {
 				if

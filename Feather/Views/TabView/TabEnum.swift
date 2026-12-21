@@ -16,9 +16,9 @@ enum TabEnum: String, CaseIterable, Hashable {
 	
 	var title: String {
 		switch self {
-		case .sources:     	return .localized("Sources")
-		case .library: 		return .localized("Library")
-		case .settings: 	return .localized("Settings")
+		case .sources:     	return "软件源"
+		case .library: 		return "资源"
+		case .settings: 	return "设置"
 		case .certificates:	return .localized("Certificates")
 		}
 	}
@@ -44,8 +44,8 @@ enum TabEnum: String, CaseIterable, Hashable {
 	
 	static var defaultTabs: [TabEnum] {
 		return [
-			.sources,
 			.library,
+			.sources,
 			.settings
 		]
 	}

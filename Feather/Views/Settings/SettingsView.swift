@@ -39,62 +39,72 @@ struct SettingsView: View {
     
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Settings")) {
+		NBNavigationView("设置") {
 			Form {
-				#if !NIGHTLY && !DEBUG
-					SettingsDonationCellView(site: _donationsUrl)
-				#endif
-                
-				_feedback()
-                
 				Section {
+					NavigationLink(destination: CertificatesView()) {
+						Label("证书管理", systemImage: "checkmark.seal")
+					}
+				}
+				
+				Section {
+					NavigationLink(destination: LanguageSettingsView()) {
+						HStack {
+							Label("语言配置", systemImage: "globe")
+							Spacer()
+							Text(LanguageSettingsView.currentName())
+								.foregroundColor(.secondary)
+						}
+					}
 					NavigationLink(destination: AppearanceView()) {
-						Label(.localized("Appearance"), systemImage: "paintbrush")
+						Label("主题设置", systemImage: "paintbrush")
 					}
 					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
-						Label(.localized("App Icon"), systemImage: "app.badge")
+						Label("应用图标", systemImage: "app.badge")
 					}
+					NavigationLink(destination: StorageSettingsView()) {
+						Label("存储空间", systemImage: "internaldrive")
+					}
+				} header: {
+					Text("一般")
 				}
-                
-				NBSection(.localized("Certificates")) {
-                    
-					if let cert = selectedCertificate {
-						CertificatesCellView(cert: cert)
-					} else {
-						Text(.localized("No Certificate"))
-							.font(.footnote)
-							.foregroundColor(.disabled())
-					}
-					NavigationLink(destination: CertificatesView()) {
-						Label(.localized("Certificates"), systemImage: "checkmark.seal")
-					}
-                 
-				} footer: {
-					Text(.localized("Add and manage certificates used for signing applications."))
-				}
-                
-				NBSection(.localized("Features")) {
+				
+				Section {
 					NavigationLink(destination: ConfigurationView()) {
-						Label(.localized("Signing Options"), systemImage: "signature")
+						Label("签名默认配置", systemImage: "signature")
 					}
 					NavigationLink(destination: ArchiveView()) {
-						Label(.localized("Archive & Compression"), systemImage: "archivebox")
+						Label("存档与压缩", systemImage: "archivebox")
+					}
+					NavigationLink(destination: LogsView()) {
+						Label("运行日志", systemImage: "apple.terminal")
 					}
 					NavigationLink(destination: InstallationView()) {
-						Label(.localized("Installation"), systemImage: "arrow.down.circle")
+						Label("安装服务器", systemImage: "arrow.down.circle")
 					}
-				} footer: {
-					Text(.localized("Configure the apps way of installing, its zip compression levels, and custom modifications to apps."))
+				} header: {
+					Text("高级选项")
 				}
-                
-				_directories()
-                
+				
 				Section {
 					NavigationLink(destination: ResetView()) {
-						Label(.localized("Reset"), systemImage: "trash")
+						Label {
+							Text("重置").foregroundColor(.red)
+						} icon: {
+							Image(systemName: "trash").foregroundColor(.red)
+						}
 					}
 				} footer: {
-					Text(.localized("Reset the applications sources, certificates, apps, and general contents."))
+					VStack(spacing: 6) {
+						Text("重置应用的软件源、证书、已签名应用及所有通用数据。")
+							.frame(maxWidth: .infinity, alignment: .leading)
+						Text("版本 \(Bundle.main.version)")
+							.padding(.top, 24)
+						if let cert = selectedCertificate {
+							Text(cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? "")
+						}
+					}
+					.font(.footnote)
 				}
 			}
 		}
