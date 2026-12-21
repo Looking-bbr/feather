@@ -40,6 +40,7 @@ struct Certificate: Codable {
 		     Entitlements,
 		     ExpirationDate,
 		     Name,
+		     ProvisionsAllDevices,
 		     ProvisionedDevices,
 		     TeamIdentifier,
 		     TeamName,

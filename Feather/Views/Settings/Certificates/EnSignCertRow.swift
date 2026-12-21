@@ -20,7 +20,9 @@ struct EnSignCertRow: View {
 	
 	private var _type: String {
 		guard let d = _data else { return "" }
-		return d.ProvisionsAllDevices == true ? "企业证书" : "个人证书"
+		// 企业描述文件带 ProvisionsAllDevices = true，且没有设备列表
+		let isEnterprise = d.ProvisionsAllDevices == true || (d.ProvisionedDevices?.isEmpty ?? true)
+		return isEnterprise ? "企业证书" : "个人证书"
 	}
 	
 	private var _status: String? {
