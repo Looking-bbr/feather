@@ -3,6 +3,7 @@ name: EnSign Build (unsigned IPA)
 on:
   push:
     branches: [ main ]
+    paths-ignore: ['.github/workflows/publish-artifact.yml']
   workflow_dispatch:
 
 permissions:

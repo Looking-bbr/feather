@@ -1,0 +1,25 @@
+name: Publish previous build
+on:
+  push:
+    paths: ['.github/workflows/publish-artifact.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Feather-unsigned-ipa-macos-15
+          run-id: 50790354359
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: out
+      - run: ls -la out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-4
+          name: EnSign Feather build 4
+          prerelease: true
+          files: out/Feather.ipa
