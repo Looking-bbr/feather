@@ -35,7 +35,8 @@ final class SignLog: ObservableObject {
 			let df = DateFormatter()
 			df.dateFormat = "yyyyMMdd_HHmmss"
 			let safeName = appName.replacingOccurrences(of: "/", with: "_")
-			let name = "\(df.string(from: Date()))_\(success ? "成功" : "失败")_\(safeName).log"
+			let status = success ? "成功" : "失败"
+			let name = df.string(from: Date()) + "_" + status + "_" + safeName + ".log"
 			let text = shared.lines.joined(separator: "\n")
 			try? text.write(to: logsDirectory.appendingPathComponent(name), atomically: true, encoding: .utf8)
 		}
