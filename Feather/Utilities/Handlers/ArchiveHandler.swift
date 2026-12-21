@@ -70,8 +70,16 @@ final class ArchiveHandler: NSObject {
 	}
 	
 	func moveToArchive(_ package: URL, shouldOpen: Bool = false) async throws -> URL? {
-		let appendingString = "\(_app.name!)_\(_app.version!)_\(Int(Date().timeIntervalSince1970)).ipa"
+		var appendingString = "\(_app.name!)_\(_app.version!)_\(Int(Date().timeIntervalSince1970)).ipa"
+		if
+			let bid = _app.identifier,
+			let custom = UserDefaults.standard.string(forKey: "EnSign.exportName.\(bid)"),
+			!custom.isEmpty
+		{
+			appendingString = custom
+		}
 		let dest = _fileManager.archives.appendingPathComponent(appendingString)
+		try? _fileManager.removeItem(at: dest)
 		
 		try? _fileManager.moveItem(
 			at: package,

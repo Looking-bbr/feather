@@ -35,7 +35,14 @@ class OptionsManager: ObservableObject {
 				}
 				
 				let mergedData = try JSONSerialization.data(withJSONObject: mergedDict)
-				self.options = try JSONDecoder().decode(Options.self, from: mergedData)
+				var decoded = try JSONDecoder().decode(Options.self, from: mergedData)
+				// 一次性迁移：“修复文件上传”改为默认关闭
+				if !UserDefaults.standard.bool(forKey: "EnSign.fileFixDefaultOffMigrated") {
+					decoded.fileImportFix = false
+					decoded.injectFileImportFixDylib = false
+					UserDefaults.standard.set(true, forKey: "EnSign.fileFixDefaultOffMigrated")
+				}
+				self.options = decoded
 				return
 			} catch {
 				print("Failed to decode or merge options, falling back to defaults :/ \(error)")
@@ -132,6 +139,12 @@ struct Options: Codable, Equatable {
 	var removeExtensions: Bool
 	/// 批量多开数量（1 = 关闭）
 	var batchCloneCount: Int
+	/// 自定义 Info.plist 键值
+	var customPlistEntries: [PlistEntry]
+	/// 替换包内文件：相对路径 -> 新文件
+	var replaceFiles: [String: URL]
+	/// 添加文件到包内：相对路径 -> 新文件
+	var addFiles: [String: URL]
 
 	// MARK: Experiments
 	
@@ -182,11 +195,14 @@ struct Options: Codable, Equatable {
 		
 		// MARK: EnSign 修复项
 		
-		fileImportFix: true,
-		injectFileImportFixDylib: true,
+		fileImportFix: false,
+		injectFileImportFixDylib: false,
 		keychainIsolation: false,
 		removeExtensions: false,
 		batchCloneCount: 1,
+		customPlistEntries: [],
+		replaceFiles: [:],
+		addFiles: [:],
 		
 		// MARK: Experiments
 		
@@ -199,6 +215,29 @@ struct Options: Codable, Equatable {
 		post_installAppAfterSigned: false,
 		post_deleteAppAfterSigned: false
 	)
+	
+	struct PlistEntry: Codable, Hashable, Identifiable {
+		var id = UUID()
+		var key: String
+		var type: ValueType
+		var value: String
+		
+		enum ValueType: String, Codable, CaseIterable {
+			case string = "字符串"
+			case bool = "布尔"
+			case number = "数字"
+		}
+		
+		var plistValue: Any {
+			switch type {
+			case .string: return value
+			case .bool: return ["true", "yes", "1", "是"].contains(value.lowercased())
+			case .number:
+				if let i = Int(value) { return i }
+				return Double(value) ?? 0
+			}
+		}
+	}
 	
 	// MARK: duplicate values are not recommended!
 

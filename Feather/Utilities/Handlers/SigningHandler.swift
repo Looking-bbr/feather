@@ -85,6 +85,15 @@ final class SigningHandler: NSObject {
 			try await _removeFiles(for: movedAppPath, from: _options.removeFiles)
 		}
 		
+		for (rel, src) in _options.replaceFiles.merging(_options.addFiles, uniquingKeysWith: { a, _ in a }) {
+			let dest = movedAppPath.appendingPathComponent(rel)
+			try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+			if FileManager.default.fileExists(atPath: dest.path) {
+				try FileManager.default.removeItem(at: dest)
+			}
+			try FileManager.default.copyItem(at: src, to: dest)
+		}
+		
 		try await _removePresetFiles(for: movedAppPath)
 		try await _removeWatchIfNeeded(for: movedAppPath)
 		
@@ -212,6 +221,10 @@ extension SigningHandler {
 		if options.fileImportFix {
 			infoDictionary.setObject(false, forKey: "LSSupportsOpeningDocumentsInPlace" as NSCopying)
 			infoDictionary.setObject(true, forKey: "UIFileSharingEnabled" as NSCopying)
+		}
+		
+		for entry in options.customPlistEntries where !entry.key.isEmpty {
+			infoDictionary.setObject(entry.plistValue, forKey: entry.key as NSCopying)
 		}
 		
 		if options.appAppearance != .default {

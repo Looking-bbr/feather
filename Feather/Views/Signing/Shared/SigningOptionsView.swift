@@ -80,14 +80,14 @@ struct SigningOptionsView: View {
 		
 		NBSection("签名修复") {
 			_toggle(
-				"文件选择器修复",
+				"修复文件上传（Info.plist）",
 				systemImage: "doc.badge.ellipsis",
 				isOn: $options.fileImportFix,
 				temporaryValue: temporaryOptions?.fileImportFix
 			)
 			
 			_toggle(
-				"注入 FileImportFixPro",
+				"修复文件上传（注入插件）",
 				systemImage: "syringe.fill",
 				isOn: $options.injectFileImportFixDylib,
 				temporaryValue: temporaryOptions?.injectFileImportFixDylib
