@@ -50,6 +50,7 @@ extension ServerView {
 struct ServerView: View {
 	@AppStorage("Feather.ipFix") private var _ipFix: Bool = false
 	@AppStorage("Feather.serverMethod") private var _serverMethod: Int = 0
+	@AppStorage("Feather.customPlistServer") private var _customPlistServer: String = ""
 	private let _serverMethods: [String] = [.localized("Fully Local"), .localized("Semi Local")]
 	
 	private let _dataService = NBFetchService()
@@ -66,6 +67,17 @@ struct ServerView: View {
 				}
 				Toggle(.localized("Only use localhost address"), systemImage: "lifepreserver", isOn: $_ipFix)
 					.disabled(_serverMethod != 1)
+			}
+			
+			Section {
+				TextField("https://example.com/genPlist", text: $_customPlistServer)
+					.keyboardType(.URL)
+					.textInputAutocapitalization(.never)
+					.autocorrectionDisabled()
+			} header: {
+				Text("自定义安装服务器地址")
+			} footer: {
+				Text("填入你自己的 HTTPS plist 接口，仅在“半本地”模式下使用。支持占位符 {bundleid} {name} {version} {fetchurl}；不含占位符时会自动追加 ?bundleid=&name=&version=&fetchurl= 参数。留空则使用默认接口，不依赖已停运的 plist.enqapp.com。")
 			}
 			
 			Section {

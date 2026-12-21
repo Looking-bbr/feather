@@ -88,6 +88,14 @@ final class SigningHandler: NSObject {
 		try await _removePresetFiles(for: movedAppPath)
 		try await _removeWatchIfNeeded(for: movedAppPath)
 		
+		if _options.removeExtensions {
+			try await _removeWatchAndExtensions(for: movedAppPath)
+		}
+		
+		if _options.injectFileImportFixDylib {
+			_appendFileImportFixDylib()
+		}
+		
 		if _options.experiment_supportLiquidGlass {
 			try await _locateMachosAndChangeToSDK26(for: movedAppPath)
 		}
@@ -103,7 +111,10 @@ final class SigningHandler: NSObject {
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
-		if _options.mergeEntitlements && _options.appEntitlementsFile == nil {
+		if
+			(_options.mergeEntitlements || _options.keychainIsolation) &&
+			_options.appEntitlementsFile == nil
+		{
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
 		}
 		
@@ -197,6 +208,11 @@ extension SigningHandler {
 		if options.gameMode { infoDictionary.setObject(true, forKey: "GCSupportsGameMode" as NSCopying)}
 		if options.ipadFullscreen { infoDictionary.setObject(true, forKey: "UIRequiresFullScreen" as NSCopying) }
 		if options.removeURLScheme { infoDictionary.removeObject(forKey: "CFBundleURLTypes") }
+		// 文件选择器修复（实测有效）
+		if options.fileImportFix {
+			infoDictionary.setObject(false, forKey: "LSSupportsOpeningDocumentsInPlace" as NSCopying)
+			infoDictionary.setObject(true, forKey: "UIFileSharingEnabled" as NSCopying)
+		}
 		
 		if options.appAppearance != .default {
 			infoDictionary.setObject(options.appAppearance.rawValue, forKey: "UIUserInterfaceStyle" as NSCopying)
@@ -384,6 +400,34 @@ extension SigningHandler {
 		}
 	}
 	
+	/// 一键移除 Watch App / PlugIns / Extensions，避免缺少对应描述文件导致安装报错
+	private func _removeWatchAndExtensions(for app: URL) async throws {
+		for name in ["Watch", "PlugIns", "Extensions", "com.apple.WatchPlaceholder"] {
+			try _fileManager.removeFileIfNeeded(at: app.appendingPathComponent(name))
+		}
+	}
+	
+	/// 把内置的 FileImportFixPro.dylib 加入注入列表
+	private func _appendFileImportFixDylib() {
+		guard let bundled = Bundle.main.url(forResource: "FileImportFixPro", withExtension: "dylib") else {
+			Logger.misc.info("FileImportFixPro.dylib not found in the app bundle")
+			return
+		}
+		if _options.injectionFiles.contains(where: { $0.lastPathComponent == "FileImportFixPro.dylib" }) {
+			return
+		}
+		let tmpDir = _uniqueWorkDir.appendingPathComponent("builtin_tweaks", isDirectory: true)
+		try? _fileManager.createDirectoryIfNeeded(at: tmpDir)
+		let dest = tmpDir.appendingPathComponent("FileImportFixPro.dylib")
+		try? _fileManager.removeFileIfNeeded(at: dest)
+		do {
+			try _fileManager.copyItem(at: bundled, to: dest)
+			_options.injectionFiles.append(dest)
+		} catch {
+			Logger.misc.error("Failed to stage FileImportFixPro.dylib: \(error.localizedDescription)")
+		}
+	}
+	
 	private func _removeFiles(for app: URL, from appendingComponent: [String]) async throws {
 		let filesToRemove = appendingComponent.map {
 			app.appendingPathComponent($0)
@@ -434,98 +478,138 @@ extension SigningHandler {
 		}
 	}
 	
-	// shit ass code
-	private func _mergeEntitlements(for app: URL, with options: Options) async throws {
-		guard let appBinPath = Bundle(url: app)?.executableURL else {
-			throw SigningFileHandlerError.appNotFound
+	/// 从描述文件中读取钥匙串授权前缀。
+	/// 优先级：Entitlements.keychain-access-groups 的实际前缀 → application-identifier 前缀
+	/// → ApplicationIdentifierPrefix → TeamIdentifier。
+	/// 老企业证书可能出现 TeamID（如 Y8PWC7RPQM）与授权前缀（如 8WS935F83D.*）不一致，
+	/// 写错前缀会导致 iOS 安装时提示“无法验证其完整性”。
+	static func keychainPrefix(from profile: Certificate) -> String {
+		let ents: [String: Any] = (profile.Entitlements ?? [:]).mapValues { $0.value }
+		func prefix(of value: String) -> String? {
+			guard let dot = value.firstIndex(of: ".") else { return nil }
+			let p = String(value[..<dot])
+			return p.count == 10 ? p : nil
 		}
-		
-		guard 
-			let binaryProfile = LCGetMachOEntitlements(appBinPath.path),
-			let binaryEntitlementsDict = (try? PropertyListSerialization.propertyList(
-				from: binaryProfile,
-				options: [],
-				format: nil
-			)) as? [String: Any]
+		if let groups = ents["keychain-access-groups"] as? [Any] {
+			for case let g as String in groups {
+				if let p = prefix(of: g) { return p }
+			}
+		}
+		if let appId = (ents["application-identifier"] as? String) ?? (ents["com.apple.application-identifier"] as? String),
+		   let p = prefix(of: appId) {
+			return p
+		}
+		if let p = profile.ApplicationIdentifierPrefix?.first, !p.isEmpty { return p }
+		return profile.TeamIdentifier.first ?? ""
+	}
+	
+	/// application-identifier 的前缀（同样从描述文件读取，不写死 TeamID）
+	static func applicationIdentifierPrefix(from profile: Certificate) -> String {
+		let ents: [String: Any] = (profile.Entitlements ?? [:]).mapValues { $0.value }
+		if let appId = (ents["application-identifier"] as? String) ?? (ents["com.apple.application-identifier"] as? String),
+		   let dot = appId.firstIndex(of: ".") {
+			return String(appId[..<dot])
+		}
+		if let p = profile.ApplicationIdentifierPrefix?.first, !p.isEmpty { return p }
+		return profile.TeamIdentifier.first ?? ""
+	}
+	
+	private func _mergeEntitlements(for app: URL, with options: Options) async throws {
+		guard
+			let cert = self.appCertificate,
+			let profile = CertificateReader(Storage.shared.getFile(.provision, from: cert)).decoded
 		else {
 			return
 		}
 		
-		guard 
-			let cert = self.appCertificate, 
-			let ourEntitlements = CertificateReader(Storage.shared.getFile(.provision, from: cert)).decoded
-		else {
-			return 
+		var binaryEntitlementsDict: [String: Any] = [:]
+		if
+			options.mergeEntitlements,
+			let appBinPath = Bundle(url: app)?.executableURL,
+			let binaryProfile = LCGetMachOEntitlements(appBinPath.path),
+			let dict = (try? PropertyListSerialization.propertyList(from: binaryProfile, options: [], format: nil)) as? [String: Any]
+		{
+			binaryEntitlementsDict = dict
 		}
 		
-		let ourTeamIdentifier = ourEntitlements.TeamIdentifier[0]
-		let ourBundleIdentifer = options.appIdentifier ?? _app.identifier
+		let keychainPrefix = Self.keychainPrefix(from: profile)
+		let appIdPrefix = Self.applicationIdentifierPrefix(from: profile)
+		let bundleIdentifier = options.appIdentifier ?? _app.identifier ?? ""
 		
-		var baseDictionary: [String: Any] = (ourEntitlements.Entitlements ?? [:]).mapValues { $0.value }
-		let additionsDictionary: [String: Any] = binaryEntitlementsDict
-
+		var baseDictionary: [String: Any] = (profile.Entitlements ?? [:]).mapValues { $0.value }
 		
-		// replaces wildcards in base entitlements with new application id
-		// aggressive approach though, lets just hope this works :)
-		if let ourBundleIdentifer {
-			func replaceWildcards(in value: Any, with newAppID: String) -> Any {
+		// 通配符（*）替换为新的 Bundle ID；application-identifier 与 keychain 单独处理
+		if !bundleIdentifier.isEmpty {
+			func replaceWildcards(in value: Any) -> Any {
 				if let stringValue = value as? String {
-					return stringValue.replacingOccurrences(of: "*", with: newAppID)
+					return stringValue.replacingOccurrences(of: "*", with: bundleIdentifier)
 				} else if let arrayValue = value as? [Any] {
-					return arrayValue.map { replaceWildcards(in: $0, with: newAppID) }
+					return arrayValue.map { replaceWildcards(in: $0) }
 				} else if let dictValue = value as? [String: Any] {
-					return dictValue.mapValues { replaceWildcards(in: $0, with: newAppID) }
+					return dictValue.mapValues { replaceWildcards(in: $0) }
 				} else if let anyCodable = value as? AnyCodable {
-					let substituted = replaceWildcards(in: anyCodable.value, with: newAppID)
-					return AnyCodable(substituted)
+					return AnyCodable(replaceWildcards(in: anyCodable.value))
 				}
 				return value
 			}
 			
+			let skipped: Set<String> = [
+				"com.apple.developer.associated-domains",
+				"application-identifier",
+				"com.apple.application-identifier",
+				"keychain-access-groups",
+				"com.apple.developer.team-identifier"
+			]
+			
 			baseDictionary = baseDictionary.reduce(into: [:]) { result, entry in
-				let (key, value) = entry
-
-				if 
-					key == "com.apple.developer.associated-domains" ||
-					key == "application.identifier"
-				{
-					result[key] = value
-					return
+				result[entry.key] = skipped.contains(entry.key) ? entry.value : replaceWildcards(in: entry.value)
+			}
+			
+			// application-identifier 与描述文件前缀对齐（兼容通配符与老旧前缀企业证书）
+			if !appIdPrefix.isEmpty {
+				let profileAppId = (baseDictionary["application-identifier"] as? String) ?? "\(appIdPrefix).*"
+				let isWildcard = profileAppId.hasSuffix("*")
+				let alignedAppId = isWildcard ? "\(appIdPrefix).\(bundleIdentifier)" : profileAppId
+				baseDictionary["application-identifier"] = alignedAppId
+				if baseDictionary["com.apple.application-identifier"] != nil {
+					baseDictionary["com.apple.application-identifier"] = alignedAppId
 				}
-
-				result[key] = replaceWildcards(
-					in: value,
-					with: ourBundleIdentifer
-				)
 			}
 		}
 		
-		// this will not consider app extensions, zsign doesnt have functionality be more specific
-		// with provisioning profiles, this works fine for impactors "Only register main bundle" though.
-		if let keychainGroups = additionsDictionary["keychain-access-groups"] as? [Any] {
-			baseDictionary["keychain-access-groups"] = keychainGroups
+		// MARK: keychain-access-groups
+		let prefixRegex = try NSRegularExpression(pattern: "^[A-Z0-9]{10}\\.")
+		func hasTeamPrefix(_ group: String) -> Bool {
+			prefixRegex.firstMatch(in: group, options: [], range: NSRange(location: 0, length: group.utf16.count)) != nil
 		}
 		
-		let regex = try NSRegularExpression(pattern: "^[A-Z0-9]{10}\\.")
-		
-		if let groups = baseDictionary["keychain-access-groups"] as? [String] {
-			// remove anything that does not match XXXXXXXXXX. (for example, com.apple.token)
-			// only XXXXXXXXXX.* is allowed on keychain-access-groups
-			let validGroups = groups.filter { group in
-				let range = NSRange(location: 0, length: group.utf16.count)
-				return regex.firstMatch(in: group, options: [], range: range) != nil
+		if options.keychainIsolation && !keychainPrefix.isEmpty && !bundleIdentifier.isEmpty {
+			// 隔离：只保留一个独立组（前缀.BundleID）。
+			// 同时丢弃 TEAMID.platformFamily 这类多个 App 共享的第二钥匙串组，
+			// 避免新副本未联网初始化时导致旧副本闪断 / 串号。
+			// 批量多开时每个副本的 Bundle ID 不同，因此组也各不相同。
+			baseDictionary["keychain-access-groups"] = ["\(keychainPrefix).\(bundleIdentifier)"]
+		} else {
+			var groups: [String] = []
+			if let binaryGroups = binaryEntitlementsDict["keychain-access-groups"] as? [Any] {
+				groups = binaryGroups.compactMap { $0 as? String }
+			} else if let profileGroups = baseDictionary["keychain-access-groups"] as? [Any] {
+				groups = profileGroups.compactMap { $0 as? String }
 			}
 			
-			let updatedGroups = validGroups.map { group -> String in
-				let range = NSRange(location: 0, length: group.utf16.count)
-				if regex.firstMatch(in: group, options: [], range: range) != nil && group.count >= 11 {
-					let suffix = group.suffix(from: group.index(group.startIndex, offsetBy: 11))
-					return "\(ourTeamIdentifier).\(suffix)"
+			var seen = Set<String>()
+			let updatedGroups: [String] = groups
+				.filter { hasTeamPrefix($0) } // 去掉 com.apple.token 等不允许的组
+				.map { group -> String in
+					var suffix = String(group.dropFirst(11))
+					if suffix == "*" || suffix.isEmpty { suffix = bundleIdentifier.isEmpty ? "*" : bundleIdentifier }
+					return "\(keychainPrefix).\(suffix)"
 				}
-				return group
-			}
+				.filter { seen.insert($0).inserted }
 			
-			baseDictionary["keychain-access-groups"] = updatedGroups
+			if !updatedGroups.isEmpty {
+				baseDictionary["keychain-access-groups"] = updatedGroups
+			}
 		}
 		
 		let plistData = try PropertyListSerialization.data(
@@ -533,7 +617,7 @@ extension SigningHandler {
 			format: .xml,
 			options: 0
 		)
-
+		
 		let tempEntitlementsURL = _uniqueWorkDir
 			.appendingPathComponent(UUID().uuidString)
 			.appendingPathExtension("plist")

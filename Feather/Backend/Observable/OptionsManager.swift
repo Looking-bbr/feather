@@ -119,6 +119,19 @@ struct Options: Codable, Equatable {
 	var injectIntoExtensions: Bool
 	/// If app should merge entitlements with the binary.
 	var mergeEntitlements: Bool
+	
+	// MARK: EnSign 修复项
+	
+	/// 文件选择器修复：写入 LSSupportsOpeningDocumentsInPlace = false、UIFileSharingEnabled = true
+	var fileImportFix: Bool
+	/// 注入内置 FileImportFixPro.dylib
+	var injectFileImportFixDylib: Bool
+	/// 钥匙串隔离：按描述文件实际授权前缀为每个包生成独立的 keychain-access-groups
+	var keychainIsolation: Bool
+	/// 移除 Watch App / PlugIns / Extensions
+	var removeExtensions: Bool
+	/// 批量多开数量（1 = 关闭）
+	var batchCloneCount: Int
 
 	// MARK: Experiments
 	
@@ -166,6 +179,14 @@ struct Options: Codable, Equatable {
 		changeLanguageFilesForCustomDisplayName: false,
 		injectIntoExtensions: false,
 		mergeEntitlements: false,
+		
+		// MARK: EnSign 修复项
+		
+		fileImportFix: true,
+		injectFileImportFixDylib: true,
+		keychainIsolation: false,
+		removeExtensions: false,
+		batchCloneCount: 1,
 		
 		// MARK: Experiments
 		

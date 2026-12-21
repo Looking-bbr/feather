@@ -19,6 +19,15 @@ struct FeatherApp: App {
 	@StateObject var downloadManager = DownloadManager.shared
 	let storage = Storage.shared
 	
+	init() {
+		// 默认使用简体中文界面（只在首次启动设置一次，之后可在系统设置里修改 App 语言）
+		let flag = "EnSign.defaultLanguageApplied"
+		if !UserDefaults.standard.bool(forKey: flag) {
+			UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
+			UserDefaults.standard.set(true, forKey: flag)
+		}
+	}
+	
 	var body: some Scene {
 		WindowGroup {
 			VStack {

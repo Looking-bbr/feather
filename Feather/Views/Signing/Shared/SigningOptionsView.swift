@@ -78,6 +78,46 @@ struct SigningOptionsView: View {
 			}
 		}
 		
+		NBSection("签名修复") {
+			_toggle(
+				"文件选择器修复",
+				systemImage: "doc.badge.ellipsis",
+				isOn: $options.fileImportFix,
+				temporaryValue: temporaryOptions?.fileImportFix
+			)
+			
+			_toggle(
+				"注入 FileImportFixPro",
+				systemImage: "syringe.fill",
+				isOn: $options.injectFileImportFixDylib,
+				temporaryValue: temporaryOptions?.injectFileImportFixDylib
+			)
+			
+			_toggle(
+				"钥匙串隔离",
+				systemImage: "key.horizontal",
+				isOn: $options.keychainIsolation,
+				temporaryValue: temporaryOptions?.keychainIsolation
+			)
+			
+			_toggle(
+				"移除 Watch App / 扩展",
+				systemImage: "applewatch.slash",
+				isOn: $options.removeExtensions,
+				temporaryValue: temporaryOptions?.removeExtensions
+			)
+			
+			Stepper(value: $options.batchCloneCount, in: 1...50) {
+				Label {
+					Text(options.batchCloneCount <= 1 ? "批量多开：关闭" : "批量多开：\(options.batchCloneCount) 个副本")
+				} icon: {
+					Image(systemName: "square.on.square")
+				}
+			}
+		} footer: {
+			Text("文件选择器修复会写入 LSSupportsOpeningDocumentsInPlace = NO 并开启 UIFileSharingEnabled；注入 FileImportFixPro 会让文件选择器强制以拷贝方式导入。钥匙串隔离按描述文件里的实际授权前缀生成独立的 keychain-access-groups，并移除 platformFamily 等共享组。批量多开会为每个副本生成独立的 Bundle ID 和钥匙串组。")
+		}
+		
 		NBSection(.localized("App Features")) {
 			_toggle(
 				.localized("File Sharing"),
@@ -124,13 +164,13 @@ struct SigningOptionsView: View {
 			)
 			
 			_toggle(
-				.localized("Remove Provisioning"),
+				"移除描述文件（仅 TrollStore）",
 				systemImage: "doc.badge.gearshape",
 				isOn: $options.removeProvisioning,
 				temporaryValue: temporaryOptions?.removeProvisioning
 			)
 		} footer: {
-			Text(.localized("Removing the provisioning file will exclude the mobileprovision file from being embedded inside of the application when signing, to help prevent any detection."))
+			Text("默认关闭，会保留 embedded.mobileprovision。只有给 TrollStore 安装时才需要打开。")
 		}
 		
 		Section {

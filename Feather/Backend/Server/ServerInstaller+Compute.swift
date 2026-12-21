@@ -38,8 +38,37 @@ extension ServerInstaller {
 		return comps.url!
 	}
 	
+	/// 自定义安装服务器地址（设置页填写）。
+	/// 支持占位符 {bundleid} {name} {version} {fetchurl}；
+	/// 不含占位符时按 ?bundleid=&name=&version=&fetchurl= 追加参数。
+	/// 留空则使用默认的 api.palera.in/genPlist（不依赖已停运的 plist.enqapp.com）。
+	static let customPlistServerKey = "Feather.customPlistServer"
+	
 	var externalServerLink: String {
-		let baseUrl = "https://api.palera.in/genPlist?bundleid=\(app.identifier!)&name=\(app.name!)&version=\(app.version!)&fetchurl=\(self.payloadEndpoint.absoluteString)"
+		let bundleId = app.identifier ?? ""
+		let name = app.name ?? ""
+		let version = app.version ?? ""
+		let fetchUrl = self.payloadEndpoint.absoluteString
+		
+		let custom = (UserDefaults.standard.string(forKey: Self.customPlistServerKey) ?? "")
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		
+		let baseUrl: String
+		if !custom.isEmpty {
+			if custom.contains("{") {
+				func enc(_ v: String) -> String { v.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? v }
+				let filled = custom
+					.replacingOccurrences(of: "{bundleid}", with: enc(bundleId))
+					.replacingOccurrences(of: "{name}", with: enc(name))
+					.replacingOccurrences(of: "{version}", with: enc(version))
+					.replacingOccurrences(of: "{fetchurl}", with: enc(fetchUrl))
+				return filled.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? filled
+			}
+			let sep = custom.contains("?") ? "&" : "?"
+			baseUrl = "\(custom)\(sep)bundleid=\(bundleId)&name=\(name)&version=\(version)&fetchurl=\(fetchUrl)"
+		} else {
+			baseUrl = "https://api.palera.in/genPlist?bundleid=\(bundleId)&name=\(name)&version=\(version)&fetchurl=\(fetchUrl)"
+		}
 		let encodedBaseUrl = baseUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
 		let finalEncodedUrl = encodedBaseUrl.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
 		

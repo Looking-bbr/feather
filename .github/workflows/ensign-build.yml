@@ -1,0 +1,31 @@
+name: EnSign Build (unsigned IPA)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: 'true'
+
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep Xcode || true
+          sudo xcode-select -s /Applications/Xcode_26.3.0.app || sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | tail -1)"
+          xcodebuild -version
+
+      - name: Build iphoneos
+        run: make iphoneos
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Feather-unsigned-ipa
+          path: packages/Feather.ipa
+          retention-days: 14

@@ -52,22 +52,47 @@ enum FR {
 		completion: @escaping (Error?) -> Void
 	) {
 		Task.detached {
-			let handler = SigningHandler(app: app, options: options)
-			handler.appCertificate = certificate
-			handler.appIcon = icon
+			// 批量多开：每个副本使用独立 Bundle ID，并强制开启钥匙串隔离，
+			// 保证每个副本拿到唯一的 keychain-access-groups，互不串号。
+			let count = max(1, min(options.batchCloneCount, 50))
+			var variants: [Options] = []
+			if count > 1 {
+				let baseIdentifier = options.appIdentifier ?? app.identifier ?? "app"
+				let baseName = options.appName ?? app.name ?? "App"
+				for index in 1...count {
+					var copy = options
+					copy.appIdentifier = "\(baseIdentifier).c\(index)"
+					copy.appName = "\(baseName) \(index)"
+					copy.keychainIsolation = true
+					copy.batchCloneCount = 1
+					copy.post_deleteAppAfterSigned = false
+					copy.post_installAppAfterSigned = false
+					variants.append(copy)
+				}
+			} else {
+				variants = [options]
+			}
 			
-			do {
-				try await handler.copy()
-				try await handler.modify()
-				try? await handler.clean()
-				await MainActor.run {
-					completion(nil)
+			for variant in variants {
+				let handler = SigningHandler(app: app, options: variant)
+				handler.appCertificate = certificate
+				handler.appIcon = icon
+				
+				do {
+					try await handler.copy()
+					try await handler.modify()
+					try? await handler.clean()
+				} catch {
+					try? await handler.clean()
+					await MainActor.run {
+						completion(error)
+					}
+					return
 				}
-			} catch {
-				try? await handler.clean()
-				await MainActor.run {
-					completion(error)
-				}
+			}
+			
+			await MainActor.run {
+				completion(nil)
 			}
 		}
 	}
