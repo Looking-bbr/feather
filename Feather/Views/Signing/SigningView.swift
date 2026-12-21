@@ -417,46 +417,6 @@ extension SigningView {
 	}
 }
 
-// MARK: - 证书行（易能签样式）
-struct EnSignCertRow: View {
-	@ObservedObject var cert: CertificatePair
-	@State private var _data: Certificate?
-	
-	private var _valid: Bool {
-		cert.revoked != true && (cert.expiration ?? .distantPast) > Date()
-	}
-	
-	private var _days: Int {
-		max(0, Calendar.current.dateComponents([.day], from: Date(), to: cert.expiration ?? Date()).day ?? 0)
-	}
-	
-	private var _type: String {
-		guard let d = _data else { return "" }
-		if d.ProvisionsAllDevices == true { return "Enterprise" }
-		if (d.Entitlements?["get-task-allow"]?.value as? Bool) == true { return "Development" }
-		return "Distribution"
-	}
-	
-	var body: some View {
-		HStack(spacing: 12) {
-			Circle()
-				.fill(_valid ? Color.green : Color.red)
-				.frame(width: 10, height: 10)
-			VStack(alignment: .leading, spacing: 4) {
-				Text(cert.nickname ?? _data?.Name ?? .localized("Unknown"))
-					.font(.headline)
-					.lineLimit(1)
-				Text([_data?.TeamName, _type, "\(_days)天"].compactMap { ($0?.isEmpty ?? true) ? nil : $0 }.joined(separator: " · "))
-					.font(.subheadline)
-					.foregroundColor(.secondary)
-					.lineLimit(1)
-			}
-		}
-		.padding(.vertical, 4)
-		.onAppear { _data = Storage.shared.getProvisionFileDecoded(for: cert) }
-	}
-}
-
 // MARK: - Extension: View (import)
 extension SigningView {
 	private func _start() {

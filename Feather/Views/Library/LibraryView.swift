@@ -79,7 +79,9 @@ struct LibraryView: View {
 					}
 					.pickerStyle(.segmented)
 					.listRowBackground(Color.clear)
-					.listRowInsets(EdgeInsets())
+					.listRowSeparator(.hidden)
+					.listSectionSeparator(.hidden)
+					.listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
 				}
 				
 				if

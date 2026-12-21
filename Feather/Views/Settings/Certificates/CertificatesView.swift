@@ -17,6 +17,8 @@ struct CertificatesView: View {
 	@State private var _isSelectedInfoPresenting: CertificatePair?
 	@State private var _certToRename: CertificatePair?
 	@State private var _newNickname: String = ""
+	@State private var _checkMessage: String?
+	@State private var _isCheckingAll = false
 
 	// MARK: Fetch
 	@FetchRequest(
@@ -37,12 +39,21 @@ struct CertificatesView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBGrid {
-			ForEach(Array(_certificates.enumerated()), id: \.element.uuid) { index, cert in
-				_cellButton(for: cert, at: index)
+		ScrollView {
+			VStack(spacing: 14) {
+				ForEach(Array(_certificates.enumerated()), id: \.element.uuid) { index, cert in
+					_cellButton(for: cert, at: index)
+				}
 			}
+			.padding()
 		}
-		.navigationTitle(.localized("Certificates"))
+		.background(Color(uiColor: .systemGroupedBackground))
+		.navigationTitle("证书管理")
+		.alert("吊销查询", isPresented: Binding(get: { _checkMessage != nil }, set: { if !$0 { _checkMessage = nil } })) {
+			Button("好", role: .cancel) {}
+		} message: {
+			Text(_checkMessage ?? "")
+		}
 		.overlay {
 			if _certificates.isEmpty {
 				if #available(iOS 17, *) {
@@ -61,6 +72,16 @@ struct CertificatesView: View {
 			}
 		}
 		.toolbar {
+			if !_certificates.isEmpty {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button {
+						_checkAll()
+					} label: {
+						if _isCheckingAll { ProgressView() } else { Text("全部检查") }
+					}
+					.disabled(_isCheckingAll)
+				}
+			}
 			if _bindingSelectedCert == nil {
 				NBToolbarButton(
 					systemImage: "plus",
@@ -76,7 +97,7 @@ struct CertificatesView: View {
 		}
 		.sheet(isPresented: $_isAddingPresenting) {
 			CertificatesAddView()
-				.presentationDetents([.medium])
+				.presentationDetents([.large])
 		}
 		.alert(.localized("Change Nickname"), isPresented: $_isRenamingPresenting, presenting: _certToRename) { cert in
 			TextField(.localized("Nickname"), text: $_newNickname)
@@ -91,6 +112,24 @@ struct CertificatesView: View {
 
 // MARK: - View extension
 extension CertificatesView {
+	private func _checkAll() {
+		_isCheckingAll = true
+		let certs = Array(_certificates)
+		var good = 0, revoked = 0, failed = 0, done = 0
+		for cert in certs {
+			Storage.shared.checkRevocation(for: cert) { r in
+				switch r { case .good: good += 1; case .revoked: revoked += 1; case .unknown: failed += 1 }
+				done += 1
+				if done == certs.count {
+					_isCheckingAll = false
+					var msg = "正常 \(good) 张，已吊销 \(revoked) 张"
+					if failed > 0 { msg += "，查询失败 \(failed) 张" }
+					_checkMessage = msg
+				}
+			}
+		}
+	}
+	
 	@ViewBuilder
 	private func _cellButton(for cert: CertificatePair, at index: Int) -> some View {
 		let cornerRadius = {
@@ -104,20 +143,12 @@ extension CertificatesView {
 		Button {
 			_selectedCertBinding.wrappedValue = index
 		} label: {
-			CertificatesCellView(
-				cert: cert
-			)
-			.padding()
+			EnSignCertRow(cert: cert, selected: _selectedCertBinding.wrappedValue == index)
+			.padding(.horizontal, 18)
+			.padding(.vertical, 12)
 			.background(
 				RoundedRectangle(cornerRadius: cornerRadius)
-					.fill(Color(uiColor: .quaternarySystemFill))
-			)
-			.overlay(
-				RoundedRectangle(cornerRadius: cornerRadius)
-					.strokeBorder(
-						_selectedCertBinding.wrappedValue == index ? Color.accentColor : Color.clear,
-						lineWidth: 2
-					)
+					.fill(Color(uiColor: .secondarySystemGroupedBackground))
 			)
 			.contextMenu {
 				_contextActions(for: cert)
@@ -151,8 +182,15 @@ extension CertificatesView {
 			_isRenamingPresenting = true
 		}
 		Divider()
-		Button(.localized("Check Revokage"), systemImage: "person.text.rectangle") {
-			Storage.shared.revokagedCertificate(for: cert)
+		Button("查询吊销状态", systemImage: "checkmark.shield") {
+			Storage.shared.checkRevocation(for: cert) { result in
+				let name = cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? "证书"
+				switch result {
+				case .good: _checkMessage = "\(name)\n状态正常，未被吊销。"
+				case .revoked: _checkMessage = "\(name)\n已被苹果吊销，用它签的应用将无法打开。"
+				case .unknown: _checkMessage = "\(name)\n查询失败，请检查网络后重试。"
+				}
+			}
 		}
 	}
 }
