@@ -42,6 +42,12 @@ class OptionsManager: ObservableObject {
 					decoded.injectFileImportFixDylib = false
 					UserDefaults.standard.set(true, forKey: "EnSign.fileFixDefaultOffMigrated")
 				}
+				// 旧的“移除 Watch App / 扩展”合并开关拆分为两个独立开关
+				if decoded.removeExtensions {
+					decoded.removePlugins = true
+					decoded.removeWatch = true
+					decoded.removeExtensions = false
+				}
 				self.options = decoded
 				return
 			} catch {
@@ -141,6 +147,20 @@ struct Options: Codable, Equatable {
 	var batchCloneCount: Int
 	/// 自定义 Info.plist 键值
 	var customPlistEntries: [PlistEntry]
+	/// 移除所有插件 App（PlugIns / Extensions）
+	var removePlugins: Bool
+	/// 移除所有手表 App（Watch）
+	var removeWatch: Bool
+	/// 移除应用组权限（com.apple.security.application-groups）
+	var removeAppGroups: Bool
+	/// 移除设备限制（UIDeviceFamily / UIRequiredDeviceCapabilities / UISupportedDevices）
+	var removeDeviceLimits: Bool
+	/// 修复深色图标：移除 UIPrerenderedIcon
+	var fixDarkIcon: Bool
+	/// 修复白色图标：重写图标参照
+	var fixWhiteIcon: Bool
+	/// 自动修改越狱依赖：有根 / 无根 / 关闭
+	var jailbreakDependency: JailbreakDependency
 	/// 替换包内文件：相对路径 -> 新文件
 	var replaceFiles: [String: URL]
 	/// 添加文件到包内：相对路径 -> 新文件
@@ -201,6 +221,13 @@ struct Options: Codable, Equatable {
 		removeExtensions: false,
 		batchCloneCount: 1,
 		customPlistEntries: [],
+		removePlugins: false,
+		removeWatch: false,
+		removeAppGroups: false,
+		removeDeviceLimits: false,
+		fixDarkIcon: false,
+		fixWhiteIcon: false,
+		jailbreakDependency: .rootless,
 		replaceFiles: [:],
 		addFiles: [:],
 		
@@ -255,6 +282,20 @@ struct Options: Codable, Equatable {
 		}
 	}
 
+	enum JailbreakDependency: String, Codable, CaseIterable, LocalizedDescribable {
+		case rootful
+		case rootless
+		case off
+
+		var localizedDescription: String {
+			switch self {
+			case .rootful: "有根"
+			case .rootless: "无根"
+			case .off: "关闭"
+			}
+		}
+	}
+
 	enum MinimumAppRequirement: String, Codable, CaseIterable, LocalizedDescribable {
 		case `default`
 		case v16 = "16.0"
@@ -262,6 +303,7 @@ struct Options: Codable, Equatable {
 		case v14 = "14.0"
 		case v13 = "13.0"
 		case v12 = "12.0"
+		case v10 = "10.0"
 
 		var localizedDescription: String {
 			switch self {
@@ -271,6 +313,7 @@ struct Options: Codable, Equatable {
 			case .v14: "14.0"
 			case .v13: "13.0"
 			case .v12: "12.0"
+			case .v10: "10.0"
 			}
 		}
 	}

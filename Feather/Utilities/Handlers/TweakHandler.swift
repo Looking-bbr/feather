@@ -153,11 +153,7 @@ class TweakHandler {
 		// this is not a good solution, at most this would work for basic tweaks
 		// we recommend you use newer theos to compile, and make sure it works
 		// using the ellekit framework
-		_ = Zsign.changeDylibPath(
-			appExecutable: destinationURL.path,
-			for: "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
-			with: "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
-		)
+		Self.fixSubstrateDependencies(binary: destinationURL.path, mode: _options.jailbreakDependency)
 		// inject if there's a valid app main executable
 		_ = Zsign.injectDyLib(
 			appExecutable: appexe.path,
@@ -180,11 +176,7 @@ class TweakHandler {
 		// this is not a good solution, at most this would work for basic tweaks
 		// we recommend you use newer theos to compile, and make sure it works
 		// using the ellekit framework
-		_ = Zsign.changeDylibPath(
-			appExecutable: fexe.path,
-			for: "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
-			with: "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
-		)
+		Self.fixSubstrateDependencies(binary: fexe.path, mode: _options.jailbreakDependency)
 		// inject if there's a valid app main executable
 		_ = Zsign.injectDyLib(
 			appExecutable: appexe.path,
@@ -404,4 +396,79 @@ enum TweakHandlerError: Error {
 	case decompressionFailed(String)
 	case missingFile(String)
 	case noAccess
+}
+
+// MARK: - 自动修改越狱依赖
+extension TweakHandler {
+	static let substrateTarget = "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
+	
+	static let rootfulSubstratePaths: [String] = [
+		"/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
+		"/usr/lib/libsubstrate.dylib",
+		"/usr/lib/libsubstitute.dylib",
+		"/usr/lib/libellekit.dylib"
+	]
+	
+	static var rootlessSubstratePaths: [String] {
+		rootfulSubstratePaths.map { "/var/jb" + $0 }
+	}
+	
+	static func substratePaths(for mode: Options.JailbreakDependency) -> [String] {
+		switch mode {
+		case .off: return []
+		case .rootful: return rootfulSubstratePaths
+		case .rootless: return rootlessSubstratePaths + rootfulSubstratePaths
+		}
+	}
+	
+	/// 把单个 Mach-O 里引用的越狱 Substrate 路径改为包内的 CydiaSubstrate.framework（ElleKit）
+	@discardableResult
+	static func fixSubstrateDependencies(binary path: String, mode: Options.JailbreakDependency) -> Bool {
+		let candidates = substratePaths(for: mode)
+		guard !candidates.isEmpty else { return false }
+		let linked = Set(Zsign.listDylibs(appExecutable: path).map { $0 as String })
+		var changed = false
+		for old in candidates where linked.contains(old) {
+			_ = Zsign.changeDylibPath(appExecutable: path, for: old, with: substrateTarget)
+			changed = true
+		}
+		return changed
+	}
+	
+	/// 扫描整个 .app 内的主程序、dylib 和 framework，统一修改越狱依赖路径
+	static func fixSubstrateDependencies(inBundle app: URL, mode: Options.JailbreakDependency) {
+		guard mode != .off else { return }
+		let fm = FileManager.default
+		var binaries: [String] = []
+		if let exe = Bundle(url: app)?.executableURL { binaries.append(exe.path) }
+		
+		if let enumerator = fm.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey]) {
+			for case let url as URL in enumerator {
+				let ext = url.pathExtension.lowercased()
+				if ext == "dylib" {
+					binaries.append(url.path)
+				} else if ext == "framework" {
+					if url.lastPathComponent == "CydiaSubstrate.framework" { continue }
+					if let exe = Bundle(url: url)?.executableURL {
+						binaries.append(exe.path)
+					} else {
+						let guess = url.appendingPathComponent(url.deletingPathExtension().lastPathComponent)
+						if fm.fileExists(atPath: guess.path) { binaries.append(guess.path) }
+					}
+				}
+			}
+		}
+		
+		var changedAny = false
+		for path in Set(binaries) {
+			if fixSubstrateDependencies(binary: path, mode: mode) { changedAny = true }
+		}
+		
+		if changedAny {
+			let substrate = app.appendingPathComponent("Frameworks/CydiaSubstrate.framework")
+			if !fm.fileExists(atPath: substrate.path) {
+				Logger.misc.warning("Substrate paths rewritten but CydiaSubstrate.framework is missing in the bundle")
+			}
+		}
+	}
 }

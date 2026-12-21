@@ -97,8 +97,15 @@ final class SigningHandler: NSObject {
 		try await _removePresetFiles(for: movedAppPath)
 		try await _removeWatchIfNeeded(for: movedAppPath)
 		
-		if _options.removeExtensions {
-			try await _removeWatchAndExtensions(for: movedAppPath)
+		if _options.removeExtensions || _options.removePlugins {
+			for name in ["PlugIns", "Extensions"] {
+				try _fileManager.removeFileIfNeeded(at: movedAppPath.appendingPathComponent(name))
+			}
+		}
+		if _options.removeExtensions || _options.removeWatch {
+			for name in ["Watch", "com.apple.WatchPlaceholder"] {
+				try _fileManager.removeFileIfNeeded(at: movedAppPath.appendingPathComponent(name))
+			}
 		}
 		
 		if _options.injectFileImportFixDylib {
@@ -120,11 +127,17 @@ final class SigningHandler: NSObject {
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
+		if _options.jailbreakDependency != .off {
+			TweakHandler.fixSubstrateDependencies(inBundle: movedAppPath, mode: _options.jailbreakDependency)
+		}
+		
 		if
-			(_options.mergeEntitlements || _options.keychainIsolation) &&
+			(_options.mergeEntitlements || _options.keychainIsolation || _options.removeAppGroups) &&
 			_options.appEntitlementsFile == nil
 		{
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
+		} else if _options.removeAppGroups, let userFile = _options.appEntitlementsFile {
+			_stripAppGroups(fromEntitlementsFile: userFile)
 		}
 		
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
@@ -240,6 +253,24 @@ extension SigningHandler {
 		// useless crap
 		if infoDictionary["UISupportedDevices"] != nil {
 			infoDictionary.removeObject(forKey: "UISupportedDevices")
+		}
+		
+		// 移除设备限制：iPhone / iPad 都可安装，去掉硬件能力要求
+		if options.removeDeviceLimits {
+			infoDictionary.setObject([1, 2], forKey: "UIDeviceFamily" as NSCopying)
+			infoDictionary.removeObject(forKey: "UIRequiredDeviceCapabilities")
+			infoDictionary.removeObject(forKey: "UIRequiredDeviceCapabilities~ipad")
+			infoDictionary.removeObject(forKey: "UIRequiredDeviceCapabilities~iphone")
+		}
+		
+		// 修复白色图标：按包内实际存在的图标文件重写图标参照
+		if options.fixWhiteIcon {
+			Self.rewriteIconReferences(in: infoDictionary, app: app)
+		}
+		
+		// 修复深色图标：移除 UIPrerenderedIcon，恢复 iOS 18 自动深浅色
+		if options.fixDarkIcon {
+			Self.removePrerenderedIcon(from: infoDictionary)
 		}
 		
 		// MARK: Prominant values
@@ -625,6 +656,10 @@ extension SigningHandler {
 			}
 		}
 		
+		if options.removeAppGroups {
+			baseDictionary.removeValue(forKey: "com.apple.security.application-groups")
+		}
+		
 		let plistData = try PropertyListSerialization.data(
 			fromPropertyList: baseDictionary,
 			format: .xml,
@@ -638,6 +673,102 @@ extension SigningHandler {
 		try plistData.write(to: tempEntitlementsURL, options: .atomic)
 		
 		_options.appEntitlementsFile = tempEntitlementsURL
+	}
+	
+	/// 从用户提供的 entitlements 文件里去掉 App Groups
+	private func _stripAppGroups(fromEntitlementsFile url: URL) {
+		guard
+			let data = try? Data(contentsOf: url),
+			var dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+			dict["com.apple.security.application-groups"] != nil
+		else { return }
+		dict.removeValue(forKey: "com.apple.security.application-groups")
+		guard let out = try? PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0) else { return }
+		let temp = _uniqueWorkDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("plist")
+		if (try? out.write(to: temp, options: .atomic)) != nil {
+			_options.appEntitlementsFile = temp
+		}
+	}
+	
+	// MARK: 图标修复
+	
+	static func removePrerenderedIcon(from info: NSMutableDictionary) {
+		info.removeObject(forKey: "UIPrerenderedIcon")
+		for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+			guard let icons = (info[key] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary else { continue }
+			if let primary = (icons["CFBundlePrimaryIcon"] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary {
+				primary.removeObject(forKey: "UIPrerenderedIcon")
+				icons["CFBundlePrimaryIcon"] = primary
+			}
+			info[key] = icons
+		}
+	}
+	
+	static func rewriteIconReferences(in info: NSMutableDictionary, app: URL) {
+		let fm = FileManager.default
+		guard let files = try? fm.contentsOfDirectory(atPath: app.path) else { return }
+		
+		// 去掉 @2x/@3x/~ipad/.png 得到图标基础名
+		func baseName(_ file: String) -> String {
+			var name = (file as NSString).deletingPathExtension
+			for suffix in ["~ipad", "~iphone"] where name.hasSuffix(suffix) {
+				name = String(name.dropLast(suffix.count))
+			}
+			for suffix in ["@2x", "@3x"] where name.hasSuffix(suffix) {
+				name = String(name.dropLast(suffix.count))
+			}
+			return name
+		}
+		
+		// 现有参照里的名字
+		var referenced = Set<String>()
+		func collect(_ value: Any?) {
+			if let s = value as? String { referenced.insert(baseName(s)) }
+			else if let arr = value as? [Any] { arr.forEach { collect($0) } }
+		}
+		collect(info["CFBundleIconFile"])
+		collect(info["CFBundleIconFiles"])
+		for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+			let primary = (info[key] as? [String: Any])?["CFBundlePrimaryIcon"] as? [String: Any]
+			collect(primary?["CFBundleIconFiles"])
+			if let name = primary?["CFBundleIconName"] as? String { referenced.insert(name) }
+		}
+		
+		let pngs = files.filter { $0.lowercased().hasSuffix(".png") }
+		var iconBases: [String] = []
+		for file in pngs {
+			let base = baseName(file)
+			let isIcon = base.lowercased().hasPrefix("appicon")
+				|| referenced.contains(where: { !$0.isEmpty && base.hasPrefix($0) })
+			if isIcon && !iconBases.contains(base) {
+				iconBases.append(base)
+			}
+		}
+		
+		let hasAssetsCar = fm.fileExists(atPath: app.appendingPathComponent("Assets.car").path)
+		let existingName = ((info["CFBundleIcons"] as? [String: Any])?["CFBundlePrimaryIcon"] as? [String: Any])?["CFBundleIconName"] as? String
+		
+		guard !iconBases.isEmpty || (hasAssetsCar && existingName != nil) else { return }
+		iconBases.sort()
+		
+		for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+			let icons = ((info[key] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary) ?? NSMutableDictionary()
+			let primary = ((icons["CFBundlePrimaryIcon"] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary) ?? NSMutableDictionary()
+			if !iconBases.isEmpty {
+				primary["CFBundleIconFiles"] = iconBases
+			}
+			if hasAssetsCar, let existingName {
+				primary["CFBundleIconName"] = existingName
+			} else if !hasAssetsCar {
+				primary.removeObject(forKey: "CFBundleIconName")
+			}
+			icons["CFBundlePrimaryIcon"] = primary
+			info[key] = icons
+		}
+		if !iconBases.isEmpty {
+			info["CFBundleIconFiles"] = iconBases
+			info.removeObject(forKey: "CFBundleIconFile")
+		}
 	}
 	
 	private func _enumerateFiles(at base: URL, where predicate: (String) -> Bool) -> [URL] {

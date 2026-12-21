@@ -13,10 +13,11 @@ struct ConfigurationView: View {
 	@StateObject private var _optionsManager = OptionsManager.shared
 	@State var isRandomAlertPresenting = false
 	@State var randomString = ""
+	@State private var _isResetPresenting = false
 	
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Signing Options")) {
+		NBList("签名默认配置") {
 			Section {
 				NavigationLink(destination: ConfigurationDictView(
 					title: .localized("Display Names"),
@@ -45,6 +46,19 @@ struct ConfigurationView: View {
 			) {
 				_randomMenuItem()
 			}
+			ToolbarItem(placement: .topBarTrailing) {
+				Button("重置") { _isResetPresenting = true }
+			}
+		}
+		.confirmationDialog("恢复所有签名默认配置？", isPresented: $_isResetPresenting, titleVisibility: .visible) {
+			Button("重置", role: .destructive) {
+				var fresh = Options.defaultOptions
+				fresh.ppqString = _optionsManager.options.ppqString
+				fresh.identifiers = _optionsManager.options.identifiers
+				fresh.displayNames = _optionsManager.options.displayNames
+				_optionsManager.options = fresh
+			}
+			Button(.localized("Cancel"), role: .cancel) {}
 		}
 		.alert(_optionsManager.options.ppqString, isPresented: $isRandomAlertPresenting) {
 			_randomMenuAlert()
