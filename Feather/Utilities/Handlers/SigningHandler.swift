@@ -50,6 +50,7 @@ final class SigningHandler: NSObject {
 		try _fileManager.copyItem(at: appUrl, to: movedAppURL)
 		_movedAppPath = movedAppURL
 		SignLog.add("拷贝完成：\(appUrl.lastPathComponent)")
+		SignLog.setProgress(0.15)
 		Logger.misc.info("[\(self._uuid)] Moved Payload to: \(movedAppURL.path)")
 	}
 	
@@ -127,6 +128,7 @@ final class SigningHandler: NSObject {
 		for file in _options.injectionFiles {
 			SignLog.add("注入：\(file.lastPathComponent)")
 		}
+		SignLog.setProgress(0.45)
 		
 		if _options.experiment_replaceSubstrateWithEllekit {
 			try await _inject(for: movedAppPath, with: _options)
@@ -174,9 +176,11 @@ final class SigningHandler: NSObject {
 		{
 			SignLog.add("")
 			SignLog.add("开始签名 (Mach-O / CodeDirectory / CMS)")
+			SignLog.setProgress(0.55)
 			let signStart = Date()
 			try await handler.sign()
 			SignLog.add("签名耗时：\(SignLog.duration(Date().timeIntervalSince(signStart)))")
+			SignLog.setProgress(0.8)
 //		} else if _options.signingOption == .adhoc {
 //			try await handler.adhocSign()
 		} else if _options.signingOption == .onlyModify {
@@ -330,6 +334,7 @@ extension SigningHandler {
 		
 		try infoDictionary.write(to: app.appendingPathComponent("Info.plist"))
 		SignLog.add("写入 Info.plist")
+		SignLog.setProgress(0.35)
 	}
 	
 	private func _modifyDict(using infoDictionary: NSMutableDictionary, for image: UIImage, to app: URL) async throws {

@@ -138,9 +138,10 @@ struct SigningProgressView: View {
 						.foregroundColor(.secondary)
 				}
 			}
-			ProgressView(value: session.status == .running ? 0.6 : 1.0)
+			ProgressView(value: session.status == .running ? max(0.03, _log.progress) : 1.0)
 				.tint(_barColor)
-				.animation(.easeInOut, value: session.status)
+				.animation(.easeInOut(duration: 0.45), value: _log.progress)
+				.animation(.easeInOut(duration: 0.45), value: session.status)
 		}
 		.padding()
 	}
@@ -170,19 +171,15 @@ struct SigningProgressView: View {
 					ForEach(Array(_log.lines.enumerated()), id: \.offset) { index, line in
 						Text(line.isEmpty ? " " : line)
 							.font(.system(.footnote, design: .monospaced))
-							.foregroundColor(line.hasPrefix("=====") ? .secondary : .primary)
+							.foregroundColor(line.hasPrefix("签名失败") ? .red : (line.hasPrefix("=====") ? .secondary : .primary))
 							.frame(maxWidth: .infinity, alignment: .leading)
 							.textSelection(.enabled)
 							.id(index)
-					}
-					if case .failure(let message) = session.status {
-						Text(message)
-							.font(.system(.footnote, design: .monospaced))
-							.foregroundColor(.red)
-							.frame(maxWidth: .infinity, alignment: .leading)
+							.transition(.opacity.combined(with: .move(edge: .bottom)))
 					}
 				}
 				.padding()
+				.animation(.easeOut(duration: 0.2), value: _log.lines.count)
 			}
 			.onChange(of: _log.lines.count) { count in
 				guard count > 0 else { return }
@@ -312,6 +309,7 @@ enum SignProgressHelper {
 	static func package(app: Signed, fileName: String) async -> URL? {
 		let viewModel = InstallerStatusViewModel(isIdevice: false)
 		let handler = ArchiveHandler(app: app, viewModel: viewModel)
+		SignLog.setProgress(0.85)
 		SignLog.add("")
 		SignLog.add("开始打包：\(fileName)")
 		SignLog.add("打包方式：\(compressionName())")
@@ -327,6 +325,7 @@ enum SignProgressHelper {
 			SignLog.add("打包耗时：\(SignLog.duration(Date().timeIntervalSince(start)))")
 			let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
 			SignLog.add("打包后大小：\(SignLog.size(size))")
+			SignLog.setProgress(0.97)
 			return dest
 		} catch {
 			SignLog.add("打包失败：\(error.localizedDescription)")

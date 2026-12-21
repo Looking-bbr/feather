@@ -476,6 +476,8 @@ extension SigningView {
 			isBatch: options.batchCloneCount > 1
 		)
 		SignLog.shared.lines.removeAll()
+		SignLog.shared.progress = 0
+		SignLog.setProgress(0.05)
 		SignProgressHelper.writeHeader(app: app, options: options, cert: cert)
 		_signSession = session
 		
@@ -491,6 +493,9 @@ extension SigningView {
 		) { error in
 			if let error {
 				session.endDate = Date()
+				SignLog.add("")
+				SignLog.add("签名失败：\(error.localizedDescription)")
+				SignLog.saveSession(appName: session.appName, success: false)
 				session.status = .failure(error.localizedDescription)
 				return
 			}
@@ -514,6 +519,8 @@ extension SigningView {
 				SignLog.add("签名完成：" + resultName)
 				session.endDate = Date()
 				SignLog.add("总耗时：\(SignLog.duration(session.elapsed))")
+				SignLog.setProgress(1)
+				SignLog.saveSession(appName: session.appName, success: true)
 				session.status = .success
 			}
 		}
