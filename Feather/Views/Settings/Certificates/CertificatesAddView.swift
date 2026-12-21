@@ -20,7 +20,6 @@ struct CertificatesAddView: View {
 	
 	@State private var _isImportingP12Presenting = false
 	@State private var _isImportingMobileProvisionPresenting = false
-	@State private var _isImportingArchive = false
 	@State private var _archiveSets: [CertArchiveExtractor.CertSet] = []
 	@State private var _isChoosingSet = false
 	@State private var _archiveError: String?
@@ -33,15 +32,6 @@ struct CertificatesAddView: View {
 	var body: some View {
 		NBNavigationView(.localized("New Certificate"), displayMode: .inline) {
 			Form {
-				Section {
-					Button {
-						_isImportingArchive = true
-					} label: {
-						Label("从压缩包导入", systemImage: "doc.zipper")
-					}
-				} footer: {
-					Text("支持 zip、rar、7z、tar、gz、bz2、xz，自动找出 .p12、.mobileprovision 和密码 txt。")
-				}
 				NBSection(.localized("Files")) {
 					_importButton(.localized("Import Certificate File"), file: _p12URL) {
 						_isImportingP12Presenting = true
@@ -49,10 +39,10 @@ struct CertificatesAddView: View {
 					#if targetEnvironment(macCatalyst)
 					.fileImporter(
 						isPresented: $_isImportingP12Presenting,
-						allowedContentTypes: [.p12]
+						allowedContentTypes: [.p12, .zip, .archive, .item]
 					) { result in
 						guard let url = try? result.get() else { return }
-						_p12URL = url
+						_handlePicked(url)
 					}
 					#endif
 					_importButton(.localized("Import Provisioning File"), file: _provisionURL) {
@@ -90,22 +80,6 @@ struct CertificatesAddView: View {
 					_saveCertificate()
 				}
 			}
-			.fileImporter(isPresented: $_isImportingArchive, allowedContentTypes: [.item]) { result in
-				guard case .success(let url) = result else { return }
-				let access = url.startAccessingSecurityScopedResource()
-				defer { if access { url.stopAccessingSecurityScopedResource() } }
-				do {
-					let sets = try CertArchiveExtractor.extract(url)
-					if sets.count == 1 {
-						_apply(sets[0])
-					} else {
-						_archiveSets = sets
-						_isChoosingSet = true
-					}
-				} catch {
-					_archiveError = error.localizedDescription
-				}
-			}
 			.confirmationDialog("选择要导入的证书", isPresented: $_isChoosingSet, titleVisibility: .visible) {
 				ForEach(_archiveSets) { set in
 					Button(set.folder) { _apply(set) }
@@ -120,10 +94,11 @@ struct CertificatesAddView: View {
 			#if !targetEnvironment(macCatalyst)
 			.sheet(isPresented: $_isImportingP12Presenting) {
 				FileImporterRepresentableView(
-					allowedContentTypes: [.p12],
+					allowedContentTypes: [.p12, .zip, .archive, .gzip, .bz2, .data, .item],
 					onDocumentsPicked: { urls in
+						_isImportingP12Presenting = false
 						guard let selectedFileURL = urls.first else { return }
-						self._p12URL = selectedFileURL
+						_handlePicked(selectedFileURL)
 					}
 				)
 				.ignoresSafeArea()
@@ -162,6 +137,27 @@ extension CertificatesAddView {
 
 // MARK: - Extension: View (import)
 extension CertificatesAddView {
+	private func _handlePicked(_ url: URL) {
+		let ext = url.pathExtension.lowercased()
+		if ext == "p12" || ext == "pfx" {
+			_p12URL = url
+			return
+		}
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+			do {
+				let sets = try CertArchiveExtractor.extract(url)
+				if sets.count == 1 {
+					_apply(sets[0])
+				} else {
+					_archiveSets = sets
+					_isChoosingSet = true
+				}
+			} catch {
+				_archiveError = error.localizedDescription
+			}
+		}
+	}
+	
 	private func _apply(_ set: CertArchiveExtractor.CertSet) {
 		_p12URL = set.p12
 		_provisionURL = set.provision

@@ -1,4 +1,5 @@
 import SwiftUI
+import NimbleViews
 import UniformTypeIdentifiers
 
 /// 浏览 App 包内文件：标记删除、替换、添加。修改只在本次签名时应用，不改动原始导入包。
@@ -85,22 +86,27 @@ struct SigningBundleFilesView: View {
 				}
 			}
 		}
-		.fileImporter(isPresented: $_isImporting, allowedContentTypes: [.item]) { result in
-			guard case .success(let picked) = result else { return }
-			let access = picked.startAccessingSecurityScopedResource()
-			defer { if access { picked.stopAccessingSecurityScopedResource() } }
-			let stash = FileManager.default.temporaryDirectory
-				.appendingPathComponent("EnSignBundleEdits", isDirectory: true)
-				.appendingPathComponent(UUID().uuidString, isDirectory: true)
-			try? FileManager.default.createDirectory(at: stash, withIntermediateDirectories: true)
-			let copy = stash.appendingPathComponent(picked.lastPathComponent)
-			guard (try? FileManager.default.copyItem(at: picked, to: copy)) != nil else { return }
-			if let target = _replaceTarget {
-				options.replaceFiles[target] = copy
-			} else {
-				let rel = relative.isEmpty ? picked.lastPathComponent : relative + "/" + picked.lastPathComponent
-				options.addFiles[rel] = copy
-			}
+		.sheet(isPresented: $_isImporting) {
+			FileImporterRepresentableView(
+				allowedContentTypes: [.item, .data, .content],
+				onDocumentsPicked: { urls in
+					_isImporting = false
+					guard let picked = urls.first else { return }
+					let stash = FileManager.default.temporaryDirectory
+						.appendingPathComponent("EnSignBundleEdits", isDirectory: true)
+						.appendingPathComponent(UUID().uuidString, isDirectory: true)
+					try? FileManager.default.createDirectory(at: stash, withIntermediateDirectories: true)
+					let copy = stash.appendingPathComponent(picked.lastPathComponent)
+					guard (try? FileManager.default.copyItem(at: picked, to: copy)) != nil else { return }
+					if let target = _replaceTarget {
+						options.replaceFiles[target] = copy
+					} else {
+						let rel = relative.isEmpty ? picked.lastPathComponent : relative + "/" + picked.lastPathComponent
+						options.addFiles[rel] = copy
+					}
+				}
+			)
+			.ignoresSafeArea()
 		}
 		.onAppear {
 			_items = ((try? FileManager.default.contentsOfDirectory(

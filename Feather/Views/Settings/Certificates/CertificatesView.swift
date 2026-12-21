@@ -45,9 +45,11 @@ struct CertificatesView: View {
 					_cellButton(for: cert, at: index)
 				}
 			}
+			.frame(maxWidth: .infinity)
 			.padding()
 		}
-		.background(Color(uiColor: .systemGroupedBackground))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
 		.navigationTitle("证书管理")
 		.alert("吊销查询", isPresented: Binding(get: { _checkMessage != nil }, set: { if !$0 { _checkMessage = nil } })) {
 			Button("好", role: .cancel) {}
