@@ -322,28 +322,8 @@ extension SigningView {
 			Toggle(isOn: $_temporaryOptions.removeURLScheme) {
 				_iconLabel("移除应用跳转", icon: "link")
 			}
-			Toggle(isOn: $_temporaryOptions.removePlugins) {
-				_iconLabel("移除所有插件 App", icon: "puzzlepiece.extension")
-			}
-			Toggle(isOn: $_temporaryOptions.removeWatch) {
-				_iconLabel("移除所有手表 App", icon: "applewatch.slash")
-			}
-			Toggle(isOn: $_temporaryOptions.removeAppGroups) {
-				_iconLabel("移除应用组权限", icon: "person.3")
-			}
-			Toggle(isOn: $_temporaryOptions.removeDeviceLimits) {
-				_iconLabel("移除设备限制", icon: "ipad.and.iphone")
-			}
-			HStack {
+			Toggle(isOn: $_temporaryOptions.experiment_replaceSubstrateWithEllekit) {
 				_iconLabel("修复越狱依赖", icon: "wrench.and.screwdriver")
-				Spacer()
-				Picker("", selection: $_temporaryOptions.jailbreakDependency) {
-					ForEach(Options.JailbreakDependency.allCases, id: \.self) { v in
-						Text(v.localizedDescription).tag(v)
-					}
-				}
-				.pickerStyle(.segmented)
-				.fixedSize()
 			}
 			Toggle(isOn: Binding(
 				get: { _temporaryOptions.batchCloneCount > 1 },
